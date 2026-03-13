@@ -1,16 +1,9 @@
-# Credentials — never committed
-.env
-*.token
-
-# Python
 __pycache__/
 *.pyc
 *.pyo
-.venv/
-
-# Model binaries (large)
-*.pkl
-
-# OS
+.pytest_cache/
+*.egg-info/
 .DS_Store
-Thumbs.db
+models/*.pkl
+data/processed/
+logs/

@@ -1,0 +1,28 @@
+{
+  "algorithm": "IsolationForest",
+  "best_params": {
+    "n_estimators": 300,
+    "max_samples": "auto",
+    "contamination": 0.08
+  },
+  "precision": 0.9565217391304348,
+  "recall": 0.9166666666666666,
+  "f1_score": 0.9361702127659575,
+  "roc_auc": 0.9995487364620939,
+  "train_size": 1403,
+  "val_size": 301,
+  "test_size": 301,
+  "feature_cols": [
+    "hour_of_day",
+    "day_of_week",
+    "is_weekend",
+    "log_amount",
+    "amount_zscore",
+    "category_encoded",
+    "merchant_freq",
+    "amount_category_mean",
+    "amount_category_std",
+    "amount_category_ratio"
+  ],
+  "trained_at": "2026-03-13T16:57:30.679050"
+}
