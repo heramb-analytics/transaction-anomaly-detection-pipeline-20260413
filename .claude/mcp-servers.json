@@ -24,7 +24,7 @@
       "command": "uvx",
       "args": ["mcp-atlassian"],
       "scope": "user",
-      "env_vars": ["CONFLUENCE_URL", "CONFLUENCE_USERNAME", "CONFLUENCE_PERSONAL_TOKEN"],
+      "env_vars": ["CONFLUENCE_URL", "CONFLUENCE_USERNAME", "CONFLUENCE_TOKEN"],
       "purpose": "Create and update Confluence pages in CR space"
     },
     "playwright": {
