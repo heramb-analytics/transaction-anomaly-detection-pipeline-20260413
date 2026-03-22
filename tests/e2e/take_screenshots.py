@@ -27,7 +27,7 @@ async def take_screenshots():
         print("   📸 Taking screenshot 2/6: 02_form_filled.png...")
         await page.fill("input[name='log_amount']", "8.5")
         await page.fill("input[name='amount_zscore']", "3.2")
-        await page.fill("input[name='hour_of_day']", "2")
+        await page.fill("input[name='hour']", "2")
         await page.screenshot(path=str(SCREENSHOTS_DIR / "02_form_filled.png"), full_page=True)
         size = (SCREENSHOTS_DIR / "02_form_filled.png").stat().st_size
         print(f"   ✅ Saved: reports/screenshots/02_form_filled.png ({size//1024}KB)")

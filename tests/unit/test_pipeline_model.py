@@ -14,10 +14,10 @@ PROCESSED_DIR = ROOT / "data" / "processed"
 LOGS_DIR = ROOT / "logs"
 
 FEATURE_COLS = [
-    "hour_of_day", "day_of_week", "is_weekend",
-    "log_amount", "amount_zscore", "category_encoded",
-    "merchant_freq", "amount_category_mean",
-    "amount_category_std", "amount_category_ratio",
+    "log_amount", "amount_zscore", "amount_iqr_flag",
+    "hour", "day_of_week", "is_weekend",
+    "merchant_txn_count", "merchant_avg_amount", "amount_to_merchant_avg_ratio",
+    "cat_entertainment", "cat_food", "cat_retail", "cat_travel", "cat_utilities",
 ]
 
 
@@ -76,8 +76,8 @@ def test_metrics_json_valid():
 
 
 def test_feature_cols_count(model_bundle):
-    """Test that model was trained on exactly 10 features."""
-    assert len(model_bundle["feature_cols"]) == 10
+    """Test that model was trained on exactly 14 features."""
+    assert len(model_bundle["feature_cols"]) == 14
 
 
 def test_anomaly_rate_reasonable(features_df):
