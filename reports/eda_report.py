@@ -1,18 +1,17 @@
 """EDA report — generates 5 exploratory charts for transaction anomaly detection.
 
 Produces the following files in reports/figures/:
-  01_target_distribution.png
-  02_feature_correlations.png
-  03_missing_values.png
-  04_amount_distribution.png
-  05_category_breakdown.png
+  01_amount_distribution.png          — histogram of transaction amounts
+  02_anomaly_rate_by_category.png     — bar chart of anomaly rates per category
+  03_amount_boxplot_by_anomaly.png    — boxplot normal vs anomaly amounts
+  04_transactions_by_hour.png         — bar chart of transaction volume by hour
+  05_merchant_anomaly_heatmap.png     — heatmap of anomaly rate by merchant (top 20)
 """
 
 import matplotlib
 matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
-import matplotlib.ticker as ticker
 import numpy as np
 import pandas as pd
 import seaborn as sns
@@ -39,166 +38,40 @@ def load_data(parquet_path: Path) -> pd.DataFrame:
     return df
 
 
-def plot_target_distribution(df: pd.DataFrame, out_dir: Path) -> Path:
-    """Generate a bar chart of is_anomaly value counts (0 vs 1).
-
-    Args:
-        df: DataFrame containing at least the ``is_anomaly`` column.
-        out_dir: Directory where the PNG file will be saved.
-
-    Returns:
-        Path to the saved PNG file.
-    """
-    counts = df["is_anomaly"].value_counts().sort_index()
-    labels = [f"Normal ({counts.index[0]})", f"Anomaly ({counts.index[-1]})"]
-    colors = ["#4C72B0", "#DD8452"]
-
-    fig, ax = plt.subplots(figsize=(7, 5))
-    bars = ax.bar(labels, counts.values, color=colors, edgecolor="white", width=0.5)
-
-    for bar, count in zip(bars, counts.values):
-        ax.text(
-            bar.get_x() + bar.get_width() / 2,
-            bar.get_height() + max(counts.values) * 0.01,
-            f"{count:,}",
-            ha="center",
-            va="bottom",
-            fontsize=12,
-            fontweight="bold",
-        )
-
-    ax.set_title("Target Distribution: is_anomaly", fontsize=14, fontweight="bold", pad=12)
-    ax.set_xlabel("Class", fontsize=12)
-    ax.set_ylabel("Count", fontsize=12)
-    ax.set_ylim(0, max(counts.values) * 1.15)
-    sns.despine(ax=ax)
-    plt.tight_layout()
-
-    out_path = out_dir / "01_target_distribution.png"
-    fig.savefig(out_path, dpi=150, bbox_inches="tight")
-    plt.close(fig)
-    return out_path
-
-
-def plot_feature_correlations(df: pd.DataFrame, out_dir: Path) -> Path:
-    """Generate a correlation heatmap of numeric features.
-
-    Args:
-        df: DataFrame from which numeric columns will be selected automatically.
-        out_dir: Directory where the PNG file will be saved.
-
-    Returns:
-        Path to the saved PNG file.
-    """
-    numeric_cols = df.select_dtypes(include=np.number).columns.tolist()
-    corr = df[numeric_cols].corr()
-    n = len(numeric_cols)
-
-    fig, ax = plt.subplots(figsize=(max(6, n * 1.5), max(5, n * 1.2)))
-    sns.heatmap(
-        corr,
-        ax=ax,
-        annot=True,
-        fmt=".2f",
-        cmap="coolwarm",
-        center=0,
-        vmin=-1,
-        vmax=1,
-        linewidths=0.5,
-        square=True,
-        cbar_kws={"shrink": 0.8},
-    )
-    ax.set_title("Feature Correlation Heatmap", fontsize=14, fontweight="bold", pad=12)
-    plt.tight_layout()
-
-    out_path = out_dir / "02_feature_correlations.png"
-    fig.savefig(out_path, dpi=150, bbox_inches="tight")
-    plt.close(fig)
-    return out_path
-
-
-def plot_missing_values(df: pd.DataFrame, out_dir: Path) -> Path:
-    """Generate a bar chart showing null counts per column.
-
-    Args:
-        df: Input DataFrame to inspect for missing values.
-        out_dir: Directory where the PNG file will be saved.
-
-    Returns:
-        Path to the saved PNG file.
-    """
-    null_counts = df.isnull().sum().sort_values(ascending=False)
-    colors = ["#DD8452" if v > 0 else "#4C72B0" for v in null_counts.values]
-
-    fig, ax = plt.subplots(figsize=(max(8, len(null_counts) * 1.2), 5))
-    bars = ax.bar(null_counts.index, null_counts.values, color=colors, edgecolor="white", width=0.6)
-
-    for bar, val in zip(bars, null_counts.values):
-        ax.text(
-            bar.get_x() + bar.get_width() / 2,
-            bar.get_height() + 0.05,
-            str(int(val)),
-            ha="center",
-            va="bottom",
-            fontsize=11,
-            fontweight="bold",
-        )
-
-    ax.set_title("Missing Values per Column", fontsize=14, fontweight="bold", pad=12)
-    ax.set_xlabel("Column", fontsize=12)
-    ax.set_ylabel("Null Count", fontsize=12)
-    ax.set_ylim(0, max(null_counts.values) + max(1, null_counts.values.max() * 0.15))
-    ax.tick_params(axis="x", rotation=30)
-    sns.despine(ax=ax)
-    plt.tight_layout()
-
-    out_path = out_dir / "03_missing_values.png"
-    fig.savefig(out_path, dpi=150, bbox_inches="tight")
-    plt.close(fig)
-    return out_path
-
-
 def plot_amount_distribution(df: pd.DataFrame, out_dir: Path) -> Path:
-    """Generate a histogram/KDE of transaction amounts split by is_anomaly.
+    """Generate a histogram of transaction amounts with KDE overlay.
 
     Args:
-        df: DataFrame containing at least ``amount`` and ``is_anomaly`` columns.
+        df: DataFrame containing at least the ``amount`` column.
         out_dir: Directory where the PNG file will be saved.
 
     Returns:
         Path to the saved PNG file.
     """
-    label_map = {0: "Normal", 1: "Anomaly"}
-    palette = {0: "#4C72B0", 1: "#DD8452"}
-
     fig, ax = plt.subplots(figsize=(9, 5))
-    for label, group in df.groupby("is_anomaly"):
-        sns.histplot(
-            group["amount"],
-            ax=ax,
-            kde=True,
-            bins=40,
-            color=palette[label],
-            alpha=0.55,
-            label=label_map[label],
-            edgecolor="none",
-        )
-
-    ax.set_title("Transaction Amount Distribution by Class", fontsize=14, fontweight="bold", pad=12)
-    ax.set_xlabel("Amount", fontsize=12)
+    sns.histplot(
+        df["amount"],
+        ax=ax,
+        bins=50,
+        kde=True,
+        color="#4C72B0",
+        edgecolor="white",
+        alpha=0.75,
+    )
+    ax.set_title("Transaction Amount Distribution", fontsize=14, fontweight="bold", pad=12)
+    ax.set_xlabel("Amount ($)", fontsize=12)
     ax.set_ylabel("Count", fontsize=12)
-    ax.legend(title="Class", fontsize=11, title_fontsize=11)
     sns.despine(ax=ax)
     plt.tight_layout()
 
-    out_path = out_dir / "04_amount_distribution.png"
+    out_path = out_dir / "01_amount_distribution.png"
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
     plt.close(fig)
     return out_path
 
 
-def plot_category_breakdown(df: pd.DataFrame, out_dir: Path) -> Path:
-    """Generate a stacked bar chart of transaction counts by category colored by is_anomaly.
+def plot_anomaly_rate_by_category(df: pd.DataFrame, out_dir: Path) -> Path:
+    """Generate a bar chart of anomaly rate (%) per transaction category.
 
     Args:
         df: DataFrame containing at least ``category`` and ``is_anomaly`` columns.
@@ -207,32 +80,168 @@ def plot_category_breakdown(df: pd.DataFrame, out_dir: Path) -> Path:
     Returns:
         Path to the saved PNG file.
     """
-    counts = (
-        df.groupby(["category", "is_anomaly"])
-        .size()
-        .unstack(fill_value=0)
-        .rename(columns={0: "Normal", 1: "Anomaly"})
+    rates = (
+        df.groupby("category")["is_anomaly"]
+        .mean()
+        .mul(100)
+        .reset_index()
+        .rename(columns={"is_anomaly": "anomaly_rate_pct"})
+        .sort_values("anomaly_rate_pct", ascending=False)
     )
-    counts = counts.sort_values("Normal", ascending=False)
 
-    fig, ax = plt.subplots(figsize=(max(9, len(counts) * 1.3), 6))
-    counts.plot(
-        kind="bar",
-        stacked=True,
-        ax=ax,
-        color=["#4C72B0", "#DD8452"],
+    fig, ax = plt.subplots(figsize=(max(9, len(rates) * 1.2), 5))
+    bars = ax.bar(
+        rates["category"],
+        rates["anomaly_rate_pct"],
+        color="#DD8452",
         edgecolor="white",
-        width=0.7,
+        width=0.6,
     )
-    ax.set_title("Transaction Count by Category (Stacked by Class)", fontsize=14, fontweight="bold", pad=12)
+    for bar, val in zip(bars, rates["anomaly_rate_pct"]):
+        ax.text(
+            bar.get_x() + bar.get_width() / 2,
+            bar.get_height() + 0.3,
+            f"{val:.1f}%",
+            ha="center",
+            va="bottom",
+            fontsize=10,
+            fontweight="bold",
+        )
+
+    ax.set_title("Anomaly Rate by Transaction Category", fontsize=14, fontweight="bold", pad=12)
     ax.set_xlabel("Category", fontsize=12)
-    ax.set_ylabel("Transaction Count", fontsize=12)
-    ax.legend(title="Class", fontsize=11, title_fontsize=11, loc="upper right")
+    ax.set_ylabel("Anomaly Rate (%)", fontsize=12)
     ax.tick_params(axis="x", rotation=35)
     sns.despine(ax=ax)
     plt.tight_layout()
 
-    out_path = out_dir / "05_category_breakdown.png"
+    out_path = out_dir / "02_anomaly_rate_by_category.png"
+    fig.savefig(out_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
+def plot_amount_boxplot_by_anomaly(df: pd.DataFrame, out_dir: Path) -> Path:
+    """Generate side-by-side boxplots of transaction amounts: normal vs anomaly.
+
+    Args:
+        df: DataFrame containing at least ``amount`` and ``is_anomaly`` columns.
+        out_dir: Directory where the PNG file will be saved.
+
+    Returns:
+        Path to the saved PNG file.
+    """
+    plot_df = df.copy()
+    plot_df["Class"] = plot_df["is_anomaly"].map({0: "Normal", 1: "Anomaly"})
+    palette = {"Normal": "#4C72B0", "Anomaly": "#DD8452"}
+
+    fig, ax = plt.subplots(figsize=(7, 6))
+    sns.boxplot(
+        data=plot_df,
+        x="Class",
+        y="amount",
+        palette=palette,
+        width=0.5,
+        linewidth=1.2,
+        flierprops={"marker": "o", "markersize": 3, "alpha": 0.4},
+        ax=ax,
+    )
+    ax.set_title("Transaction Amount: Normal vs Anomaly", fontsize=14, fontweight="bold", pad=12)
+    ax.set_xlabel("Class", fontsize=12)
+    ax.set_ylabel("Amount ($)", fontsize=12)
+    sns.despine(ax=ax)
+    plt.tight_layout()
+
+    out_path = out_dir / "03_amount_boxplot_by_anomaly.png"
+    fig.savefig(out_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
+def plot_transactions_by_hour(df: pd.DataFrame, out_dir: Path) -> Path:
+    """Generate a bar chart of transaction volume grouped by hour of day.
+
+    Args:
+        df: DataFrame containing at least the derived ``hour`` column.
+        out_dir: Directory where the PNG file will be saved.
+
+    Returns:
+        Path to the saved PNG file.
+    """
+    hourly = df.groupby("hour").size().reset_index(name="count")
+
+    fig, ax = plt.subplots(figsize=(11, 5))
+    ax.bar(
+        hourly["hour"],
+        hourly["count"],
+        color="#55A868",
+        edgecolor="white",
+        width=0.7,
+    )
+    ax.set_title("Transaction Volume by Hour of Day", fontsize=14, fontweight="bold", pad=12)
+    ax.set_xlabel("Hour of Day (0–23)", fontsize=12)
+    ax.set_ylabel("Transaction Count", fontsize=12)
+    ax.set_xticks(range(0, 24))
+    sns.despine(ax=ax)
+    plt.tight_layout()
+
+    out_path = out_dir / "04_transactions_by_hour.png"
+    fig.savefig(out_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
+def plot_merchant_anomaly_heatmap(df: pd.DataFrame, out_dir: Path) -> Path:
+    """Generate a heatmap of anomaly rate by merchant for the top 20 merchants.
+
+    Top 20 merchants are selected by total transaction count. The heatmap
+    displays one row per merchant with a single column showing anomaly rate (%).
+
+    Args:
+        df: DataFrame containing at least ``merchant_id`` and ``is_anomaly`` columns.
+        out_dir: Directory where the PNG file will be saved.
+
+    Returns:
+        Path to the saved PNG file.
+    """
+    top_merchants = (
+        df.groupby("merchant_id")
+        .size()
+        .nlargest(20)
+        .index
+    )
+    sub = df[df["merchant_id"].isin(top_merchants)]
+    merchant_rates = (
+        sub.groupby("merchant_id")["is_anomaly"]
+        .mean()
+        .mul(100)
+        .reset_index()
+        .rename(columns={"is_anomaly": "anomaly_rate_pct"})
+        .sort_values("anomaly_rate_pct", ascending=False)
+    )
+
+    # Pivot to 2-D matrix (merchants × single "Anomaly Rate %" column)
+    heat_data = merchant_rates.set_index("merchant_id")[["anomaly_rate_pct"]]
+
+    fig, ax = plt.subplots(figsize=(5, max(6, len(heat_data) * 0.4)))
+    sns.heatmap(
+        heat_data,
+        ax=ax,
+        annot=True,
+        fmt=".1f",
+        cmap="YlOrRd",
+        linewidths=0.5,
+        cbar_kws={"label": "Anomaly Rate (%)"},
+        vmin=0,
+    )
+    ax.set_title("Anomaly Rate by Merchant (Top 20)", fontsize=14, fontweight="bold", pad=12)
+    ax.set_xlabel("", fontsize=12)
+    ax.set_ylabel("Merchant ID", fontsize=12)
+    ax.tick_params(axis="x", rotation=0)
+    ax.tick_params(axis="y", rotation=0)
+    plt.tight_layout()
+
+    out_path = out_dir / "05_merchant_anomaly_heatmap.png"
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
     plt.close(fig)
     return out_path
@@ -251,11 +260,11 @@ def main() -> None:
     print()
 
     chart_funcs = [
-        ("01_target_distribution.png",  plot_target_distribution),
-        ("02_feature_correlations.png", plot_feature_correlations),
-        ("03_missing_values.png",       plot_missing_values),
-        ("04_amount_distribution.png",  plot_amount_distribution),
-        ("05_category_breakdown.png",   plot_category_breakdown),
+        ("01_amount_distribution.png",       plot_amount_distribution),
+        ("02_anomaly_rate_by_category.png",   plot_anomaly_rate_by_category),
+        ("03_amount_boxplot_by_anomaly.png",  plot_amount_boxplot_by_anomaly),
+        ("04_transactions_by_hour.png",       plot_transactions_by_hour),
+        ("05_merchant_anomaly_heatmap.png",   plot_merchant_anomaly_heatmap),
     ]
 
     for idx, (filename, func) in enumerate(chart_funcs, start=1):
