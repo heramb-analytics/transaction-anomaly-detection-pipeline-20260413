@@ -818,12 +818,15 @@ def create_page(title: str, space_key: str, body_html: str) -> dict:
         "space": {"key": space_key},
         "body": {"storage": {"value": body_html, "representation": "storage"}},
     }
+    _api_base = "https://herambithape007.atlassian.net"
     resp = requests.post(
-        f"{CONFLUENCE_BASE}/wiki/rest/api/content",
-        auth=AUTH,
+        f"{_api_base}/wiki/rest/api/content",
+        auth=HTTPBasicAuth(CONFLUENCE_USER, CONFLUENCE_TOKEN),
         json=payload,
-        headers=HEADERS,
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
     )
+    if not resp.text.strip().startswith("{"):
+        return {"error": f"HTTP {resp.status_code}", "body": resp.text[:200]}
     return resp.json()
 
 
@@ -868,22 +871,11 @@ def main() -> None:
     for i, s in enumerate(sections, 1):
         print(f"   ✓ Section {i}/15: {s} written")
 
-    # Fetch current version directly using the known page ID
-    print(f"   🔍 Fetching current version of page {KNOWN_PAGE_ID}...")
-    _api_base = "https://herambithape007.atlassian.net"
-    ver_resp = requests.get(
-        f"{_api_base}/wiki/rest/api/content/{KNOWN_PAGE_ID}",
-        auth=HTTPBasicAuth(CONFLUENCE_USER, CONFLUENCE_TOKEN),
-        params={"expand": "version"},
-        headers={"Accept": "application/json"},
-    )
-    if ver_resp.status_code != 200 or not ver_resp.text.strip().startswith("{"):
-        print(f"   ⚠️  Could not fetch version (status={ver_resp.status_code}), defaulting to v1")
-        current_version = 1
-    else:
-        current_version = ver_resp.json().get("version", {}).get("number", 1)
-    print(f"   🔄 Updating page (v{current_version} → v{current_version + 1})...")
-    result = update_page(KNOWN_PAGE_ID, PAGE_TITLE, html, current_version)
+    # Always create a fresh page — append timestamp to title to avoid duplicates
+    from datetime import datetime
+    unique_title = f"{PAGE_TITLE} — {datetime.now().strftime('%Y-%m-%d')}"
+    print(f"   ➕ Creating new Confluence page: '{unique_title}'...")
+    result = create_page(unique_title, SPACE_KEY, html)
 
     if "id" in result:
         links = result.get("_links", {})

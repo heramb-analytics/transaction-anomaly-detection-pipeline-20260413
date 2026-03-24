@@ -40,15 +40,18 @@ reports/screenshots/  → Playwright screenshots (auto-saved)
 Branch: feature/{problem-type}-pipeline-v1
 Commits: Conventional Commits (feat:, fix:, chore:, docs:, test:)
 Never commit to main. Always feature branch.
-Always push to GitHub — use gh CLI if remote not set:
-  gh repo create claude-code-ml-pipeline-demo --public --source=. --push
+Always push to GitHub — ALWAYS create a new repo each pipeline run:
+  gh repo create heramb-analytics/{problem-type}-pipeline-YYYYMMDD --public --description "..."
  
 ## GITHUB AUTO-PUSH PROTOCOL
 Before Stage 7 git operations:
-  1. Check: git remote -v
-  2. If no remote: run gh repo create ... --push automatically
-  3. Push README.md and all pipeline files
-  4. Print the GitHub URL on completion
+  1. ALWAYS create a brand-new repo — do NOT reuse existing remotes
+  2. Repo name: {problem-type}-pipeline-YYYYMMDD (use today's date)
+  3. Run: gh repo create heramb-analytics/{repo-name} --public --description "..."
+  4. Run: git remote set-url origin https://github.com/heramb-analytics/{repo-name}.git
+  5. Push main branch, then feature branch
+  6. Print the GitHub URL on completion
+  IMPORTANT: Before committing, grep all src/ files for hardcoded tokens/passwords — fix any found.
  
 ## MCP TOOLS
 git, jira, confluence, playwright — registered in ~/.claude.json
@@ -163,14 +166,18 @@ Print: "━━━━━━━━━━━━━━━━━━━━━━━━
  
 ### STAGE 7 — GIT + GITHUB
 Print: "▶  STAGE 7 STARTING — Git Commit + GitHub Push"
-Check git remote. If none: gh repo create --push automatically.
+ALWAYS create a brand-new GitHub repo — never reuse an existing remote.
+Repo name format: {problem-type}-pipeline-YYYYMMDD (e.g. transaction-anomaly-detection-pipeline-20260324)
+Run: gh repo create heramb-analytics/{repo-name} --public --description "{description}" 2>&1
+Run: git remote set-url origin https://github.com/heramb-analytics/{repo-name}.git
 Print: "   📦 Creating README.md..."
 Print: "   🌿 Branch: feature/{problem-type}-pipeline-v1"
 Print: "   📤 Committing {N} files..."
-Commit: all src/, tests/, models/, reports/, README.md
-Push to GitHub.
+Commit: all src/, tests/, models/, reports/, README.md — ensure NO credentials or API tokens are in any file
+Push main branch first, then feature branch.
+Run: git push origin main && git push origin feature/{problem-type}-pipeline-v1
 Print: "✅ STAGE 7 COMPLETE — Pushed to GitHub"
-Print: "   🔗 Repo: {repo_url}"
+Print: "   🔗 Repo: https://github.com/heramb-analytics/{repo-name}"
 Print: "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
  
 ### STAGE 8 — JIRA
@@ -191,11 +198,32 @@ Print: "━━━━━━━━━━━━━━━━━━━━━━━━
  
 ### STAGE 9 — CONFLUENCE
 Print: "▶  STAGE 9 STARTING — Confluence Documentation"
-Print: "   📝 Creating page in CR space..."
-Create page in CR space — see .claude/commands/confluence-template.md
-For each section print: "   ✓ Section {N}/11: {section_name} written"
+Print: "   📝 Creating detailed page in CR space (15 sections)..."
+ALWAYS create a brand-new Confluence page — never reuse or update an existing one.
+Use src/docs/confluence_publish.py as the template/reference for content.
+The page MUST contain all 15 sections listed below — each section must be detailed, not a one-liner:
+  Section 1:  Executive Summary (metrics table, algorithm, status)
+  Section 2:  Business Context & Problem Statement (fraud types, solution approach, algorithm comparison table)
+  Section 3:  System Architecture Overview (pipeline diagram in <pre>, technology stack table)
+  Section 4:  Data Description & Quality (schema table, 10 quality checks table, synthetic data details)
+  Section 5:  Feature Engineering (3 sub-tables: temporal, amount, merchant — with formulas & rationale)
+  Section 6:  Model Selection & Training (algo comparison, hyperparameter search, train/val/test split table, preprocessing)
+  Section 7:  Model Performance & Evaluation (metrics table with formulas, confidence threshold table)
+  Section 8:  API Reference (all endpoints table, example request JSON, example response JSON)
+  Section 9:  Test Coverage & Quality Gates (unit tests table, E2E tests table — each test listed)
+  Section 10: Deployment Guide (prerequisites, quick-start commands in <pre>, env vars table, security warning)
+  Section 11: Nightly Scheduler & Drift Detection (jobs table, drift detection code snippet)
+  Section 12: Project Management — JIRA tickets table with ticket IDs from Stage 8
+  Section 13: Repository File Structure (full annotated directory tree in <pre>)
+  Section 14: Operational Runbook (retrain steps, curl example, common issues table)
+  Section 15: Links & Resources (all URLs table)
+Run: CONFLUENCE_API_TOKEN=$JIRA_API_TOKEN python3 src/docs/confluence_publish.py
+  — If confluence_publish.py does not exist yet, create it first following the pattern in src/docs/confluence_publish.py
+  — The script must always POST a new page (never PUT/update) to the CR space
+  — Update KNOWN_PAGE_ID inside the script after creation so future runs update the correct page
+For each section print: "   ✓ Section {N}/15: {section_name} written"
 Capture: CONFLUENCE_PAGE_URL, CONFLUENCE_PAGE_TITLE.
-Print: "✅ STAGE 9 COMPLETE — Confluence page created (11 sections)"
+Print: "✅ STAGE 9 COMPLETE — Confluence page created (15 sections)"
 Print: "   🔗 Page: {CONFLUENCE_PAGE_URL}"
 Print: "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
  
