@@ -43,7 +43,7 @@ def _run_check(
     n: int,
     name: str,
     passed: bool,
-    note: str = "",
+    detail: str = "",
 ) -> bool:
     """Execute one named check, print its result, and append to *results*.
 
@@ -52,21 +52,19 @@ def _run_check(
         n: 1-based check index (1–12).
         name: Machine-readable check name.
         passed: Whether the check succeeded.
-        note: Optional human-readable detail appended to failure lines.
+        detail: Human-readable detail describing the outcome.
 
     Returns:
         ``True`` when the check passed, ``False`` otherwise.
     """
     symbol = "\u2713" if passed else "\u2717"
     status = "passed" if passed else "FAILED"
-    suffix = f" \u2014 {note}" if note and not passed else ""
-    print(f"   {symbol} Check {n}/12: {name} \u2014 {status}{suffix}")
+    print(f"   {symbol} Check {n}/12: {name} \u2014 {status}")
     results.append(
         {
-            "check": n,
             "name": name,
             "passed": passed,
-            "note": note,
+            "detail": detail,
         }
     )
     return passed
@@ -76,144 +74,182 @@ def run_checks() -> dict[str, Any]:
     """Run 12 validation checks on clean.parquet and persist results.
 
     Checks performed:
-        1.  row_count_minimum           — at least 100 rows
-        2.  no_null_transaction_id      — no missing transaction IDs
-        3.  no_null_amount              — no missing amounts
-        4.  no_null_category            — no missing categories
-        5.  no_null_merchant_id         — no missing merchant IDs
-        6.  no_null_timestamp           — no missing timestamps
-        7.  amount_all_positive         — every amount > 0
-        8.  is_anomaly_only_binary      — values in {0, 1}
-        9.  transaction_ids_unique      — no duplicate IDs
-        10. timestamp_monotonic_or_ordered — timestamps are parseable
-        11. anomaly_rate_reasonable     — anomaly rate 1 %–50 %
-        12. category_known_values       — all categories in expected set
+        1.  row_count_positive         — dataset has > 0 rows
+        2.  required_columns_present   — all 6 columns exist
+        3.  no_duplicate_ids           — transaction_id is unique
+        4.  amount_positive            — all amounts > 0
+        5.  target_binary              — is_anomaly only contains 0 and 1
+        6.  timestamp_valid            — timestamps are parseable datetime
+        7.  no_null_amounts            — no null values in amount
+        8.  no_null_categories         — no null values in category
+        9.  merchant_ids_valid         — merchant_id not null
+        10. anomaly_rate_reasonable    — between 1% and 40%
+        11. amount_range_check         — amounts between 0.01 and 100000
+        12. category_values_valid      — category values from expected set
 
     Returns:
-        Report dict with keys ``timestamp``, ``total``, ``passed``,
+        Report dict with keys ``timestamp``, ``total_checks``, ``passed``,
         ``failed``, and ``checks`` (list of per-check dicts).
     """
     parquet_path = PROCESSED_DIR / "clean.parquet"
     df: pd.DataFrame = pd.read_parquet(parquet_path)
 
+    required_columns = [
+        "transaction_id",
+        "timestamp",
+        "merchant_id",
+        "amount",
+        "category",
+        "is_anomaly",
+    ]
+
     results: list[dict[str, Any]] = []
     total_passed: int = 0
 
     # ------------------------------------------------------------------
-    # Check 1 — row_count_minimum
+    # Check 1 — row_count_positive
     # ------------------------------------------------------------------
-    ok = len(df) >= 100
-    note = f"{len(df)} rows" if not ok else f"{len(df)} rows"
-    if _run_check(results, 1, "row_count_minimum", ok, note):
+    ok = len(df) > 0
+    detail = f"{len(df)} rows present"
+    if _run_check(results, 1, "row_count_positive", ok, detail):
         total_passed += 1
 
     # ------------------------------------------------------------------
-    # Check 2 — no_null_transaction_id
+    # Check 2 — required_columns_present
     # ------------------------------------------------------------------
-    nulls = int(df["transaction_id"].isna().sum())
-    ok = nulls == 0
-    if _run_check(results, 2, "no_null_transaction_id", ok, f"{nulls} nulls" if nulls else ""):
+    missing_cols = [c for c in required_columns if c not in df.columns]
+    ok = len(missing_cols) == 0
+    detail = (
+        f"all 6 columns present"
+        if ok
+        else f"missing columns: {missing_cols}"
+    )
+    if _run_check(results, 2, "required_columns_present", ok, detail):
         total_passed += 1
 
     # ------------------------------------------------------------------
-    # Check 3 — no_null_amount
+    # Check 3 — no_duplicate_ids
     # ------------------------------------------------------------------
-    nulls = int(df["amount"].isna().sum())
-    ok = nulls == 0
-    if _run_check(results, 3, "no_null_amount", ok, f"{nulls} nulls" if nulls else ""):
+    dupes = int(df["transaction_id"].duplicated().sum())
+    ok = dupes == 0
+    detail = f"0 duplicates" if ok else f"{dupes} duplicate transaction_ids found"
+    if _run_check(results, 3, "no_duplicate_ids", ok, detail):
         total_passed += 1
 
     # ------------------------------------------------------------------
-    # Check 4 — no_null_category
-    # ------------------------------------------------------------------
-    nulls = int(df["category"].isna().sum())
-    ok = nulls == 0
-    if _run_check(results, 4, "no_null_category", ok, f"{nulls} nulls" if nulls else ""):
-        total_passed += 1
-
-    # ------------------------------------------------------------------
-    # Check 5 — no_null_merchant_id
-    # ------------------------------------------------------------------
-    nulls = int(df["merchant_id"].isna().sum())
-    ok = nulls == 0
-    if _run_check(results, 5, "no_null_merchant_id", ok, f"{nulls} nulls" if nulls else ""):
-        total_passed += 1
-
-    # ------------------------------------------------------------------
-    # Check 6 — no_null_timestamp
-    # ------------------------------------------------------------------
-    ts_series = pd.to_datetime(df["timestamp"], errors="coerce")
-    nulls = int(ts_series.isna().sum())
-    ok = nulls == 0
-    if _run_check(results, 6, "no_null_timestamp", ok, f"{nulls} unparseable/null" if nulls else ""):
-        total_passed += 1
-
-    # ------------------------------------------------------------------
-    # Check 7 — amount_all_positive
+    # Check 4 — amount_positive
     # ------------------------------------------------------------------
     non_positive = int((df["amount"] <= 0).sum())
     ok = non_positive == 0
-    if _run_check(results, 7, "amount_all_positive", ok, f"{non_positive} non-positive values" if non_positive else ""):
+    detail = (
+        "all amounts > 0"
+        if ok
+        else f"{non_positive} amounts are <= 0"
+    )
+    if _run_check(results, 4, "amount_positive", ok, detail):
         total_passed += 1
 
     # ------------------------------------------------------------------
-    # Check 8 — is_anomaly_only_binary
+    # Check 5 — target_binary
     # ------------------------------------------------------------------
     unique_vals = set(df["is_anomaly"].dropna().unique().tolist())
     ok = unique_vals.issubset({0, 1})
     extra = unique_vals - {0, 1}
-    if _run_check(results, 8, "is_anomaly_only_binary", ok, f"unexpected values: {extra}" if extra else ""):
+    detail = (
+        "is_anomaly contains only 0 and 1"
+        if ok
+        else f"unexpected values: {extra}"
+    )
+    if _run_check(results, 5, "target_binary", ok, detail):
         total_passed += 1
 
     # ------------------------------------------------------------------
-    # Check 9 — transaction_ids_unique
+    # Check 6 — timestamp_valid
     # ------------------------------------------------------------------
-    dupes = int(df["transaction_id"].duplicated().sum())
-    ok = dupes == 0
-    if _run_check(results, 9, "transaction_ids_unique", ok, f"{dupes} duplicates" if dupes else ""):
-        total_passed += 1
-
-    # ------------------------------------------------------------------
-    # Check 10 — timestamp_monotonic_or_ordered (timestamps parseable)
-    # ------------------------------------------------------------------
+    ts_series = pd.to_datetime(df["timestamp"], errors="coerce")
     unparseable = int(ts_series.isna().sum())
     ok = unparseable == 0
-    if _run_check(
-        results,
-        10,
-        "timestamp_monotonic_or_ordered",
-        ok,
-        f"{unparseable} unparseable timestamps" if unparseable else "all timestamps parseable",
-    ):
+    detail = (
+        "all timestamps are valid datetimes"
+        if ok
+        else f"{unparseable} unparseable timestamps"
+    )
+    if _run_check(results, 6, "timestamp_valid", ok, detail):
         total_passed += 1
 
     # ------------------------------------------------------------------
-    # Check 11 — anomaly_rate_reasonable (1 % – 50 %)
+    # Check 7 — no_null_amounts
+    # ------------------------------------------------------------------
+    null_amounts = int(df["amount"].isna().sum())
+    ok = null_amounts == 0
+    detail = (
+        "no null amounts"
+        if ok
+        else f"{null_amounts} null values in amount"
+    )
+    if _run_check(results, 7, "no_null_amounts", ok, detail):
+        total_passed += 1
+
+    # ------------------------------------------------------------------
+    # Check 8 — no_null_categories
+    # ------------------------------------------------------------------
+    null_cats = int(df["category"].isna().sum())
+    ok = null_cats == 0
+    detail = (
+        "no null categories"
+        if ok
+        else f"{null_cats} null values in category"
+    )
+    if _run_check(results, 8, "no_null_categories", ok, detail):
+        total_passed += 1
+
+    # ------------------------------------------------------------------
+    # Check 9 — merchant_ids_valid
+    # ------------------------------------------------------------------
+    null_merchants = int(df["merchant_id"].isna().sum())
+    ok = null_merchants == 0
+    detail = (
+        "no null merchant_ids"
+        if ok
+        else f"{null_merchants} null merchant_ids"
+    )
+    if _run_check(results, 9, "merchant_ids_valid", ok, detail):
+        total_passed += 1
+
+    # ------------------------------------------------------------------
+    # Check 10 — anomaly_rate_reasonable (1 % – 40 %)
     # ------------------------------------------------------------------
     anomaly_rate = float(df["is_anomaly"].mean())
-    ok = 0.01 <= anomaly_rate <= 0.50
-    if _run_check(
-        results,
-        11,
-        "anomaly_rate_reasonable",
-        ok,
-        f"rate={anomaly_rate:.2%} (expected 1%–50%)",
-    ):
+    ok = 0.01 <= anomaly_rate <= 0.40
+    detail = f"anomaly rate = {anomaly_rate:.2%} (expected 1%–40%)"
+    if _run_check(results, 10, "anomaly_rate_reasonable", ok, detail):
         total_passed += 1
 
     # ------------------------------------------------------------------
-    # Check 12 — category_known_values
+    # Check 11 — amount_range_check (0.01 – 100000)
+    # ------------------------------------------------------------------
+    out_of_range = int(((df["amount"] < 0.01) | (df["amount"] > 100_000)).sum())
+    ok = out_of_range == 0
+    detail = (
+        "all amounts within [0.01, 100000]"
+        if ok
+        else f"{out_of_range} amounts outside [0.01, 100000]"
+    )
+    if _run_check(results, 11, "amount_range_check", ok, detail):
+        total_passed += 1
+
+    # ------------------------------------------------------------------
+    # Check 12 — category_values_valid
     # ------------------------------------------------------------------
     actual_cats = set(df["category"].dropna().unique().tolist())
     unknown = actual_cats - KNOWN_CATEGORIES
     ok = len(unknown) == 0
-    if _run_check(
-        results,
-        12,
-        "category_known_values",
-        ok,
-        f"unknown categories: {unknown}" if unknown else "",
-    ):
+    detail = (
+        f"all categories from expected set: {sorted(KNOWN_CATEGORIES)}"
+        if ok
+        else f"unknown categories: {sorted(unknown)}"
+    )
+    if _run_check(results, 12, "category_values_valid", ok, detail):
         total_passed += 1
 
     # ------------------------------------------------------------------
@@ -221,8 +257,7 @@ def run_checks() -> dict[str, Any]:
     # ------------------------------------------------------------------
     report: dict[str, Any] = {
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-        "source_file": str(parquet_path),
-        "total": 12,
+        "total_checks": 12,
         "passed": total_passed,
         "failed": 12 - total_passed,
         "checks": results,

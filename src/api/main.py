@@ -49,20 +49,16 @@ app = FastAPI(
 class PredictRequest(BaseModel):
     """Input features for a single transaction prediction."""
 
-    log_amount: float = Field(default=5.0, description="log1p of transaction amount")
-    amount_zscore: float = Field(default=0.0, description="Z-score of amount")
-    amount_iqr_flag: float = Field(default=0, ge=0, le=1, description="1 if amount is an IQR outlier")
-    hour: float = Field(default=12, ge=0, le=23, description="Hour of day (0-23)")
-    day_of_week: float = Field(default=1, ge=0, le=6, description="Day of week (0=Mon, 6=Sun)")
+    hour_of_day: float = Field(default=14, ge=0, le=23, description="Hour of day (0-23)")
+    day_of_week: float = Field(default=2, ge=0, le=6, description="Day of week (0=Mon, 6=Sun)")
     is_weekend: float = Field(default=0, ge=0, le=1, description="1 if weekend")
-    merchant_txn_count: float = Field(default=40, description="Transaction count for this merchant")
+    amount_log: float = Field(default=5.0, description="log1p of transaction amount")
+    amount_zscore: float = Field(default=0.0, description="Z-score of amount")
+    category_encoded: float = Field(default=2, description="Label-encoded category (0-5)")
+    merchant_encoded: float = Field(default=10, description="Label-encoded merchant ID")
+    merchant_tx_count: float = Field(default=40, description="Transaction count for this merchant")
     merchant_avg_amount: float = Field(default=200.0, description="Mean amount for this merchant")
-    amount_to_merchant_avg_ratio: float = Field(default=1.0, description="amount / merchant_avg_amount")
-    cat_entertainment: float = Field(default=0, ge=0, le=1, description="Category: entertainment")
-    cat_food: float = Field(default=0, ge=0, le=1, description="Category: food")
-    cat_retail: float = Field(default=0, ge=0, le=1, description="Category: retail")
-    cat_travel: float = Field(default=0, ge=0, le=1, description="Category: travel")
-    cat_utilities: float = Field(default=0, ge=0, le=1, description="Category: utilities")
+    amount_vs_merchant_avg: float = Field(default=1.0, description="amount / merchant_avg_amount")
 
 
 class PredictResponse(BaseModel):
@@ -98,7 +94,7 @@ async def dashboard() -> HTMLResponse:
     recent_rows = ""
     for p in reversed(_recent_predictions[-10:]):
         badge = '<span style="color:#ef4444;font-weight:bold">ANOMALY</span>' if p.get("is_anomaly") else '<span style="color:#22c55e">Normal</span>'
-        amt = round(float(np.expm1(p.get("log_amount", 0))), 2)
+        amt = round(float(np.expm1(p.get("amount_log", 0))), 2)
         recent_rows += f"<tr><td>{p.get('request_id','')[:8]}...</td><td>${amt}</td><td>{badge}</td><td>{p.get('timestamp','')[:19]}</td></tr>"
 
     html = f"""<!DOCTYPE html>
@@ -155,20 +151,16 @@ async def dashboard() -> HTMLResponse:
     <div class="bg-white rounded-xl shadow p-6">
       <h2 class="text-xl font-semibold mb-4 text-gray-700">Submit a Transaction for Analysis</h2>
       <form id="predForm" class="grid grid-cols-2 md:grid-cols-3 gap-4">
-        <div><label class="block text-sm text-gray-600 mb-1">Log Amount</label><input name="log_amount" type="number" step="0.01" value="5.5" class="w-full border rounded px-3 py-2 text-sm"/></div>
+        <div><label class="block text-sm text-gray-600 mb-1">Hour of Day (0-23)</label><input name="hour_of_day" type="number" value="14" min="0" max="23" class="w-full border rounded px-3 py-2 text-sm"/></div>
+        <div><label class="block text-sm text-gray-600 mb-1">Day of Week (0=Mon)</label><input name="day_of_week" type="number" value="2" min="0" max="6" class="w-full border rounded px-3 py-2 text-sm"/></div>
+        <div><label class="block text-sm text-gray-600 mb-1">Is Weekend (0/1)</label><input name="is_weekend" type="number" value="0" min="0" max="1" class="w-full border rounded px-3 py-2 text-sm"/></div>
+        <div><label class="block text-sm text-gray-600 mb-1">Amount Log (log1p)</label><input name="amount_log" type="number" step="0.01" value="5.5" class="w-full border rounded px-3 py-2 text-sm"/></div>
         <div><label class="block text-sm text-gray-600 mb-1">Amount Z-Score</label><input name="amount_zscore" type="number" step="0.01" value="0.2" class="w-full border rounded px-3 py-2 text-sm"/></div>
-        <div><label class="block text-sm text-gray-600 mb-1">IQR Outlier Flag</label><input name="amount_iqr_flag" type="number" value="0" min="0" max="1" class="w-full border rounded px-3 py-2 text-sm"/></div>
-        <div><label class="block text-sm text-gray-600 mb-1">Hour of Day</label><input name="hour" type="number" value="14" min="0" max="23" class="w-full border rounded px-3 py-2 text-sm"/></div>
-        <div><label class="block text-sm text-gray-600 mb-1">Day of Week</label><input name="day_of_week" type="number" value="2" min="0" max="6" class="w-full border rounded px-3 py-2 text-sm"/></div>
-        <div><label class="block text-sm text-gray-600 mb-1">Is Weekend</label><input name="is_weekend" type="number" value="0" min="0" max="1" class="w-full border rounded px-3 py-2 text-sm"/></div>
-        <div><label class="block text-sm text-gray-600 mb-1">Merchant Txn Count</label><input name="merchant_txn_count" type="number" value="40" class="w-full border rounded px-3 py-2 text-sm"/></div>
+        <div><label class="block text-sm text-gray-600 mb-1">Category Encoded (0-5)</label><input name="category_encoded" type="number" value="2" min="0" max="5" class="w-full border rounded px-3 py-2 text-sm"/></div>
+        <div><label class="block text-sm text-gray-600 mb-1">Merchant Encoded (0-49)</label><input name="merchant_encoded" type="number" value="10" min="0" max="49" class="w-full border rounded px-3 py-2 text-sm"/></div>
+        <div><label class="block text-sm text-gray-600 mb-1">Merchant Txn Count</label><input name="merchant_tx_count" type="number" value="40" class="w-full border rounded px-3 py-2 text-sm"/></div>
         <div><label class="block text-sm text-gray-600 mb-1">Merchant Avg Amount</label><input name="merchant_avg_amount" type="number" value="200" class="w-full border rounded px-3 py-2 text-sm"/></div>
-        <div><label class="block text-sm text-gray-600 mb-1">Amount/Merchant Ratio</label><input name="amount_to_merchant_avg_ratio" type="number" step="0.01" value="1.2" class="w-full border rounded px-3 py-2 text-sm"/></div>
-        <div><label class="block text-sm text-gray-600 mb-1">Cat: Entertainment</label><input name="cat_entertainment" type="number" value="0" min="0" max="1" class="w-full border rounded px-3 py-2 text-sm"/></div>
-        <div><label class="block text-sm text-gray-600 mb-1">Cat: Food</label><input name="cat_food" type="number" value="0" min="0" max="1" class="w-full border rounded px-3 py-2 text-sm"/></div>
-        <div><label class="block text-sm text-gray-600 mb-1">Cat: Retail</label><input name="cat_retail" type="number" value="1" min="0" max="1" class="w-full border rounded px-3 py-2 text-sm"/></div>
-        <div><label class="block text-sm text-gray-600 mb-1">Cat: Travel</label><input name="cat_travel" type="number" value="0" min="0" max="1" class="w-full border rounded px-3 py-2 text-sm"/></div>
-        <div><label class="block text-sm text-gray-600 mb-1">Cat: Utilities</label><input name="cat_utilities" type="number" value="0" min="0" max="1" class="w-full border rounded px-3 py-2 text-sm"/></div>
+        <div><label class="block text-sm text-gray-600 mb-1">Amount vs Merchant Avg</label><input name="amount_vs_merchant_avg" type="number" step="0.01" value="1.2" class="w-full border rounded px-3 py-2 text-sm"/></div>
         <div class="col-span-full">
           <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-6 py-2 rounded-lg transition">Analyze Transaction</button>
         </div>
@@ -237,10 +229,10 @@ async def predict(req: PredictRequest) -> PredictResponse:
     """
     request_id = str(uuid.uuid4())
     features = np.array([[
-        req.log_amount, req.amount_zscore, req.amount_iqr_flag,
-        req.hour, req.day_of_week, req.is_weekend,
-        req.merchant_txn_count, req.merchant_avg_amount, req.amount_to_merchant_avg_ratio,
-        req.cat_entertainment, req.cat_food, req.cat_retail, req.cat_travel, req.cat_utilities,
+        req.hour_of_day, req.day_of_week, req.is_weekend,
+        req.amount_log, req.amount_zscore,
+        req.category_encoded, req.merchant_encoded,
+        req.merchant_tx_count, req.merchant_avg_amount, req.amount_vs_merchant_avg,
     ]])
     features_scaled = SCALER.transform(features)
     raw_pred = MODEL.predict(features_scaled)[0]

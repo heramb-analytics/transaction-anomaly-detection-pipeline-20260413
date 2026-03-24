@@ -1,0 +1,52 @@
+[
+  {
+    "name": "hour_of_day",
+    "dtype": "int32",
+    "description": "Hour of day extracted from timestamp (0\u201323)"
+  },
+  {
+    "name": "day_of_week",
+    "dtype": "int32",
+    "description": "Day of week from timestamp (0=Monday, 6=Sunday)"
+  },
+  {
+    "name": "is_weekend",
+    "dtype": "int64",
+    "description": "1 if day_of_week is Saturday (5) or Sunday (6), else 0"
+  },
+  {
+    "name": "amount_log",
+    "dtype": "float64",
+    "description": "Natural log of (amount + 1) \u2014 reduces right-skew"
+  },
+  {
+    "name": "amount_zscore",
+    "dtype": "float64",
+    "description": "Z-score of amount across all transactions"
+  },
+  {
+    "name": "category_encoded",
+    "dtype": "int64",
+    "description": "Label-encoded integer representation of category"
+  },
+  {
+    "name": "merchant_encoded",
+    "dtype": "int64",
+    "description": "Label-encoded integer representation of merchant_id"
+  },
+  {
+    "name": "merchant_tx_count",
+    "dtype": "int64",
+    "description": "Total number of transactions for this merchant"
+  },
+  {
+    "name": "merchant_avg_amount",
+    "dtype": "float64",
+    "description": "Mean transaction amount for this merchant"
+  },
+  {
+    "name": "amount_vs_merchant_avg",
+    "dtype": "float64",
+    "description": "Ratio of transaction amount to merchant average amount"
+  }
+]

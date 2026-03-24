@@ -1,32 +1,28 @@
 {
   "algorithm": "IsolationForest",
   "best_params": {
-    "n_estimators": 300,
-    "max_samples": "0.7",
-    "contamination": 0.1
+    "n_estimators": 50,
+    "max_samples": "1.0",
+    "contamination": 0.08
   },
-  "precision": 0.6666666666666666,
+  "precision": 0.88,
   "recall": 0.9166666666666666,
-  "f1_score": 0.7719298245614035,
-  "roc_auc": 0.9945848375451263,
+  "f1_score": 0.8979591836734694,
+  "roc_auc": 0.9962394705174489,
   "train_size": 1403,
   "val_size": 301,
   "test_size": 301,
   "feature_cols": [
-    "log_amount",
-    "amount_zscore",
-    "amount_iqr_flag",
-    "hour",
+    "hour_of_day",
     "day_of_week",
     "is_weekend",
-    "merchant_txn_count",
+    "amount_log",
+    "amount_zscore",
+    "category_encoded",
+    "merchant_encoded",
+    "merchant_tx_count",
     "merchant_avg_amount",
-    "amount_to_merchant_avg_ratio",
-    "cat_entertainment",
-    "cat_food",
-    "cat_retail",
-    "cat_travel",
-    "cat_utilities"
+    "amount_vs_merchant_avg"
   ],
-  "trained_at": "2026-03-23T04:01:21.139558"
+  "trained_at": "2026-03-24T16:29:37.403965"
 }

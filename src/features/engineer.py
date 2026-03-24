@@ -2,7 +2,7 @@
 
 Reads data/processed/clean.parquet, engineers features, and saves:
   - data/processed/features.parquet
-  - data/processed/feature_schema.json
+  - models/feature_schema.json
   - logs/audit.jsonl (appended)
 """
 
@@ -17,21 +17,43 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from scipy import stats
+from sklearn.preprocessing import LabelEncoder
 
 # ---------------------------------------------------------------------------
 # Paths (resolved relative to this file so the module works from any cwd)
 # ---------------------------------------------------------------------------
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PROCESSED_DIR = _PROJECT_ROOT / "data" / "processed"
+_MODELS_DIR = _PROJECT_ROOT / "models"
 _LOGS_DIR = _PROJECT_ROOT / "logs"
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
 logger = logging.getLogger(__name__)
 
+# Columns that are not considered engineered features
+_PASSTHROUGH_COLS = {"transaction_id", "timestamp", "merchant_id", "amount", "category", "is_anomaly"}
+
 
 # ---------------------------------------------------------------------------
 # Individual feature builders
 # ---------------------------------------------------------------------------
+
+
+def add_temporal_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Extract temporal features from the ``timestamp`` column.
+
+    Args:
+        df: DataFrame with a ``timestamp`` column parseable as datetime.
+
+    Returns:
+        DataFrame with ``hour_of_day``, ``day_of_week``, and ``is_weekend`` added.
+    """
+    df = df.copy()
+    ts = pd.to_datetime(df["timestamp"])
+    df["hour_of_day"] = ts.dt.hour
+    df["day_of_week"] = ts.dt.dayofweek   # Monday=0, Sunday=6
+    df["is_weekend"] = (df["day_of_week"] >= 5).astype(int)
+    return df
 
 
 def add_amount_features(df: pd.DataFrame) -> pd.DataFrame:
@@ -41,88 +63,55 @@ def add_amount_features(df: pd.DataFrame) -> pd.DataFrame:
         df: DataFrame containing an ``amount`` column (float).
 
     Returns:
-        DataFrame with three new columns added:
-        ``log_amount``, ``amount_zscore``, ``amount_iqr_flag``.
+        DataFrame with ``amount_log`` and ``amount_zscore`` added.
     """
     df = df.copy()
-
-    # log-transform — handles right-skewed distributions
-    df["log_amount"] = np.log1p(df["amount"])
-
-    # z-score (mean 0, unit variance)
+    df["amount_log"] = np.log1p(df["amount"])
     df["amount_zscore"] = stats.zscore(df["amount"], nan_policy="omit")
-
-    # IQR outlier flag
-    q1 = df["amount"].quantile(0.25)
-    q3 = df["amount"].quantile(0.75)
-    iqr = q3 - q1
-    upper_fence = q3 + 1.5 * iqr
-    df["amount_iqr_flag"] = (df["amount"] > upper_fence).astype(int)
-
-    return df
-
-
-def add_temporal_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Extract temporal features from the ``timestamp`` column.
-
-    Args:
-        df: DataFrame with a ``timestamp`` column of dtype datetime64.
-
-    Returns:
-        DataFrame with ``hour``, ``day_of_week``, and ``is_weekend`` added.
-    """
-    df = df.copy()
-
-    ts = pd.to_datetime(df["timestamp"])
-    df["hour"] = ts.dt.hour
-    df["day_of_week"] = ts.dt.dayofweek          # Monday=0, Sunday=6
-    df["is_weekend"] = (df["day_of_week"] >= 5).astype(int)
-
     return df
 
 
 def add_category_encoding(df: pd.DataFrame) -> pd.DataFrame:
-    """One-hot encode the ``category`` column (drop_first=True).
+    """Label encode the ``category`` column.
 
     Args:
         df: DataFrame with a ``category`` string column.
 
     Returns:
-        DataFrame with original ``category`` column dropped and binary
-        dummy columns appended (prefix ``cat``).
+        DataFrame with ``category_encoded`` (integer codes) added.
     """
     df = df.copy()
-
-    dummies = pd.get_dummies(df["category"], prefix="cat", drop_first=True, dtype=int)
-    df = pd.concat([df.drop(columns=["category"]), dummies], axis=1)
-
+    le = LabelEncoder()
+    df["category_encoded"] = le.fit_transform(df["category"].astype(str))
     return df
 
 
 def add_merchant_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Add merchant-level aggregation features.
+    """Add merchant-level encoding and aggregation features.
 
     Args:
         df: DataFrame with ``merchant_id`` and ``amount`` columns.
 
     Returns:
-        DataFrame with ``merchant_txn_count``, ``merchant_avg_amount``,
-        and ``amount_to_merchant_avg_ratio`` added.
+        DataFrame with ``merchant_encoded``, ``merchant_tx_count``,
+        ``merchant_avg_amount``, and ``amount_vs_merchant_avg`` added.
     """
     df = df.copy()
 
+    # Label encode merchant_id
+    le = LabelEncoder()
+    df["merchant_encoded"] = le.fit_transform(df["merchant_id"].astype(str))
+
+    # Merchant-level aggregations
     merchant_stats = (
         df.groupby("merchant_id")["amount"]
-        .agg(merchant_txn_count="count", merchant_avg_amount="mean")
+        .agg(merchant_tx_count="count", merchant_avg_amount="mean")
         .reset_index()
     )
-
     df = df.merge(merchant_stats, on="merchant_id", how="left")
 
     # Ratio: how does this transaction compare to merchant's average?
-    df["amount_to_merchant_avg_ratio"] = (
-        df["amount"] / df["merchant_avg_amount"].replace(0, np.nan)
-    )
+    df["amount_vs_merchant_avg"] = df["amount"] / df["merchant_avg_amount"].replace(0, np.nan)
 
     return df
 
@@ -132,18 +121,19 @@ def add_merchant_features(df: pd.DataFrame) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 _FEATURE_DESCRIPTIONS: dict[str, str] = {
-    "log_amount": "Natural log of (amount + 1) — reduces right-skew",
-    "amount_zscore": "Z-score of amount across all transactions",
-    "amount_iqr_flag": "1 if amount exceeds Q3 + 1.5 * IQR threshold",
-    "hour": "Hour of day extracted from timestamp (0-23)",
+    "hour_of_day": "Hour of day extracted from timestamp (0–23)",
     "day_of_week": "Day of week from timestamp (0=Monday, 6=Sunday)",
-    "is_weekend": "1 if day_of_week is Saturday (5) or Sunday (6)",
-    "merchant_txn_count": "Total number of transactions for this merchant",
+    "is_weekend": "1 if day_of_week is Saturday (5) or Sunday (6), else 0",
+    "amount_log": "Natural log of (amount + 1) — reduces right-skew",
+    "amount_zscore": "Z-score of amount across all transactions",
+    "category_encoded": "Label-encoded integer representation of category",
+    "merchant_encoded": "Label-encoded integer representation of merchant_id",
+    "merchant_tx_count": "Total number of transactions for this merchant",
     "merchant_avg_amount": "Mean transaction amount for this merchant",
-    "amount_to_merchant_avg_ratio": "Ratio of transaction amount to merchant average amount",
+    "amount_vs_merchant_avg": "Ratio of transaction amount to merchant average amount",
 }
 
-_PASSTHROUGH_COLS = {"transaction_id", "timestamp", "merchant_id", "amount", "is_anomaly"}
+_ENGINEERED_FEATURES = list(_FEATURE_DESCRIPTIONS.keys())
 
 
 def build_feature_schema(df: pd.DataFrame) -> list[dict[str, Any]]:
@@ -153,30 +143,19 @@ def build_feature_schema(df: pd.DataFrame) -> list[dict[str, Any]]:
         df: Engineered features DataFrame.
 
     Returns:
-        List of dicts each with keys ``name``, ``dtype``, ``description``.
-        Category dummy columns are included with auto-generated descriptions.
+        List of dicts each with keys ``name``, ``dtype``, and ``description``.
     """
-    engineered = [c for c in df.columns if c not in _PASSTHROUGH_COLS]
-
     schema: list[dict[str, Any]] = []
-    for col in engineered:
-        description = _FEATURE_DESCRIPTIONS.get(col)
-        if description is None and col.startswith("cat_"):
-            category_value = col.removeprefix("cat_")
-            description = (
-                f"One-hot indicator: category == '{category_value}' (drop_first=True)"
-            )
-        elif description is None:
-            description = f"Engineered feature: {col}"
-
+    for col in _ENGINEERED_FEATURES:
+        if col not in df.columns:
+            continue
         schema.append(
             {
                 "name": col,
                 "dtype": str(df[col].dtype),
-                "description": description,
+                "description": _FEATURE_DESCRIPTIONS[col],
             }
         )
-
     return schema
 
 
@@ -194,14 +173,12 @@ def append_audit_log(entry: dict[str, Any], logs_dir: Path) -> None:
     """
     logs_dir.mkdir(parents=True, exist_ok=True)
     log_path = logs_dir / "audit.jsonl"
-
     record = {
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
         **entry,
     }
     with log_path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record) + "\n")
-
     logger.info("Audit log appended → %s", log_path)
 
 
@@ -227,20 +204,20 @@ def engineer_features(
         output_parquet: Destination for engineered features. Defaults to
             ``data/processed/features.parquet``.
         output_schema: Destination for feature schema JSON. Defaults to
-            ``data/processed/feature_schema.json``.
+            ``models/feature_schema.json``.
         logs_dir: Directory for audit log. Defaults to ``logs/``.
 
     Returns:
         The engineered features DataFrame.
 
     Raises:
-        AssertionError: If the output does not have more columns than the input.
         FileNotFoundError: If ``input_path`` does not exist.
+        AssertionError: If the output does not contain all required features.
     """
     # Resolve defaults
     input_path = input_path or (_PROCESSED_DIR / "clean.parquet")
     output_parquet = output_parquet or (_PROCESSED_DIR / "features.parquet")
-    output_schema = output_schema or (_PROCESSED_DIR / "feature_schema.json")
+    output_schema = output_schema or (_MODELS_DIR / "feature_schema.json")
     logs_dir = logs_dir or _LOGS_DIR
 
     # Load ----------------------------------------------------------------
@@ -252,14 +229,17 @@ def engineer_features(
     input_col_count = raw.shape[1]
     logger.info("Input shape: %s", raw.shape)
 
-    # Feature engineering -------------------------------------------------
+    # Feature engineering (order matters — merchant features use amount) --
     df = raw.copy()
-    df = add_amount_features(df)
     df = add_temporal_features(df)
+    df = add_amount_features(df)
+    df = add_category_encoding(df)
     df = add_merchant_features(df)
-    df = add_category_encoding(df)      # drops 'category', adds dummies
 
-    # Assertion: output must have more columns than input ------------------
+    # Verify all 10 required features are present -------------------------
+    missing = [f for f in _ENGINEERED_FEATURES if f not in df.columns]
+    assert not missing, f"Missing required features after engineering: {missing}"
+
     output_col_count = df.shape[1]
     assert output_col_count > input_col_count, (
         f"Output must have more columns than input "
@@ -305,15 +285,18 @@ def engineer_features(
 if __name__ == "__main__":
     features_df = engineer_features()
 
+    engineered_cols = [c for c in features_df.columns if c not in _PASSTHROUGH_COLS]
+    n_features = len(engineered_cols)
+
     print("\n" + "=" * 60)
     print("FEATURE ENGINEERING COMPLETE")
     print("=" * 60)
-    print(f"Output shape    : {features_df.shape[0]} rows x {features_df.shape[1]} cols")
-    print(f"Output parquet  : {_PROCESSED_DIR / 'features.parquet'}")
-    print(f"Feature schema  : {_PROCESSED_DIR / 'feature_schema.json'}")
-    print(f"Audit log       : {_LOGS_DIR / 'audit.jsonl'}")
+    print(f"Features engineered : {n_features}")
+    print(f"Output shape        : {features_df.shape[0]} rows x {features_df.shape[1]} cols")
+    print(f"Output parquet      : {_PROCESSED_DIR / 'features.parquet'}")
+    print(f"Feature schema      : {_MODELS_DIR / 'feature_schema.json'}")
+    print(f"Audit log           : {_LOGS_DIR / 'audit.jsonl'}")
     print("\nEngineered columns:")
-    for col in features_df.columns:
-        if col not in _PASSTHROUGH_COLS:
-            print(f"  + {col}  ({features_df[col].dtype})")
+    for col in engineered_cols:
+        print(f"  + {col}  ({features_df[col].dtype})")
     print("=" * 60)
